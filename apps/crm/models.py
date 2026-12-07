@@ -131,8 +131,9 @@ class Note(BaseModel):
 
 def merge_contacts(kept, absorbed):
     """
-    Make `absorbed` part of `kept`: its notes, tags and chats pass to `kept`, which fills what it
-    has empty with the data of `absorbed`, and `absorbed` is deleted pointing to `kept`.
+    Make `absorbed` part of `kept`: its notes, appointments, tags and chats pass to `kept`, which
+    fills what it has empty with the data of `absorbed`, and `absorbed` is deleted pointing to
+    `kept`.
     """
     for field in ("name", "phone", "email", "company"):
         if not getattr(kept, field):
@@ -145,6 +146,8 @@ def merge_contacts(kept, absorbed):
             kept.assigned_to = absorbed_in_charge
     kept.save(update_fields=["name", "phone", "email", "company", "assigned_to", "updated_at"])
     Note.all_objects.filter(contact=absorbed).update(contact=kept)
+    # Through the relation, so the contacts do not import the appointments
+    absorbed.appointments(manager="all_objects").update(contact=kept)
     kept.tags.add(*absorbed.tags.all())
     # The contacts absorbed before now belong to `kept`, so a chat is always one step away
     Contact.all_objects.filter(merged_into=absorbed).update(merged_into=kept)

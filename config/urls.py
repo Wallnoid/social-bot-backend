@@ -30,6 +30,7 @@ urlpatterns = [
         path("channels/", include("apps.channels.urls")),
         path("inbox/", include("apps.conversations.urls")),
         path("crm/", include("apps.crm.urls")),
+        path("crm/", include("apps.appointments.urls")),
     ])),
     # Meta webhook (WhatsApp, Messenger, Instagram), served by wanps-core. Only the
     # per-app route: the one without a key has no app secret to check signatures.

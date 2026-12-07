@@ -12,6 +12,7 @@ from django.contrib.auth import get_user_model
 from django.db.models import Q
 from wanps.messaging.models import Account, App, Conversation, Message
 
+from apps.appointments.models import Appointment
 from apps.channels.models import ChannelAccount
 from apps.crm.models import Contact, Note, Stage, Tag, first_stages, merge_contacts
 from apps.tenants.models import Membership, Tenant
@@ -426,6 +427,10 @@ def reset_demo():
     """Delete what the seeding created, and nothing else: all of it carries the demo prefix."""
     accounts = Account.objects.filter(external_id__in=DEMO_ACCOUNT_IDS)
     Message.objects.filter(account__in=accounts).delete()
+    # The appointments keep their contacts and businesses from being deleted
+    Appointment.all_objects.filter(
+        Q(contact__account__in=accounts) | Q(tenant__in=demo_tenants())
+    ).delete()
     # Also the contacts of a demo business on an account the seeding did not create: they keep
     # its stages and the business from being deleted
     # Their notes and tags go with them; the tags of the business are deleted before it

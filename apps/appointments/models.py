@@ -1,0 +1,25 @@
+from django.conf import settings
+from django.db import models
+
+from apps.core.models import BaseModel
+
+
+class Appointment(BaseModel):
+    """A time the team has set aside for a contact of a business."""
+
+    tenant = models.ForeignKey(
+        "tenants.Tenant", on_delete=models.PROTECT, related_name="appointments"
+    )
+    contact = models.ForeignKey(
+        "crm.Contact", on_delete=models.PROTECT, related_name="appointments"
+    )
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    note = models.TextField(blank=True)
+    # Who set it up; an appointment outlives the account of its creator
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    def __str__(self):
+        return f"{self.contact_id} — {self.starts_at}"

@@ -14,6 +14,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from wanps.messaging.models import Account, App, Conversation, Message
 
+from apps.appointments.models import Appointment
 from apps.channels.models import ChannelAccount
 from apps.crm.models import Contact, Note, Tag
 from apps.devtools import fake_meta, seeding
@@ -422,6 +423,21 @@ def test_reset_deletes_the_seeded_contacts_and_keeps_the_real_ones(seed):
 
     assert Contact.objects.count() == seeded
     assert Contact.objects.filter(account=real_account, external_id="593990000000").exists()
+
+
+def test_reset_works_when_a_demo_contact_has_an_appointment(seed):
+    seed()
+    contact = Contact.objects.filter(tenant__name=seeding.ACME).first()
+    Appointment.objects.create(
+        tenant=contact.tenant,
+        contact=contact,
+        starts_at=timezone.now(),
+        ends_at=timezone.now() + timedelta(hours=1),
+    )
+
+    seed("--reset")
+
+    assert not Appointment.all_objects.exists()
 
 
 def test_reset_also_deletes_the_contacts_of_a_demo_business_on_an_account_that_is_not_demo(seed):
