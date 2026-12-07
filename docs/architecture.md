@@ -29,7 +29,7 @@ social-bot-backend (Django + DRF) ──── PostgreSQL
 | `apps.channels` | Connect, list, edit and disconnect a business's channel accounts; the link from each `wanps-core` account to its business | exists |
 | `apps.conversations` (inbox) | List chats and read messages, one inbox per channel, built on `wanps.inbox`. Reply as a person, pause/resume the bot and live updates are planned | partly exists |
 | `apps.crm` (contacts + pipeline) | Contacts (clients), one per chat, created by themselves from the first message; the list, the file, editing, the pipeline stages (also from a chat of the inbox) the internal notes, the tags and the person in charge of each contact, searching and filtering the list, and merging two contacts exist | partly exists |
-| `apps.appointments` | Appointments linked to contacts: a member sets one up for a contact, lists a contact's appointments, moves them and cancels them, and sees the agenda of the business between two moments. The Google Calendar link is planned | partly exists |
+| `apps.appointments` | Appointments linked to contacts: a member sets one up for a contact, lists a contact's appointments, moves them and cancels them, and sees the agenda of the business between two moments; an admin sets its working hours and appointment length. The Google Calendar link is planned | partly exists |
 | notifications | Notify users of new messages, appointments and pipeline changes | planned |
 
 App names are provisional; decide them when each one is built.
