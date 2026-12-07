@@ -88,9 +88,12 @@ def test_a_failure_creating_the_contact_does_not_stop_the_message_from_being_sav
 ):
     link = add_account(tenant, meta_app, "111")
 
-    with mock.patch("apps.crm.signals.Contact.objects.get_or_create", side_effect=RuntimeError):
+    with mock.patch(
+        "apps.crm.signals.Contact.all_objects.get_or_create", side_effect=RuntimeError
+    ) as creating:
         add_message(link, "593990000001", "Hola")
 
+    creating.assert_called_once()
     assert Message.objects.filter(contact_id="593990000001").count() == 1
 
 
@@ -320,3 +323,10 @@ def test_a_message_saved_after_the_account_was_disconnected_also_creates_its_con
     add_message(link, "593990000001", "Le escribimos", direction="out", contact_name="")
 
     assert [c["contact_id"] for c in listed_contacts(member)] == ["593990000001"]
+
+
+def test_an_offset_too_big_for_the_database_is_rejected(member):
+    response = member.get("/api/v1/crm/contacts/?offset=99999999999999999999")
+
+    assert response.status_code == 400
+    assert "offset" in response.data["errors"]

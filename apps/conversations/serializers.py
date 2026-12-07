@@ -21,7 +21,8 @@ class ConversationsQuerySerializer(serializers.Serializer):
         help_text="Only this account of the business (the id the list of accounts shows).",
     )
     limit = serializers.IntegerField(min_value=1, max_value=100, default=50)
-    offset = serializers.IntegerField(min_value=0, default=0)
+    # A bigger one does not fit in the query of the database
+    offset = serializers.IntegerField(min_value=0, max_value=2_147_483_647, default=0)
 
 
 class MessagesQuerySerializer(serializers.Serializer):

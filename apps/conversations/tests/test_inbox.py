@@ -297,3 +297,13 @@ def test_api_docs_describe_the_inbox_without_internal_ids():
     message = named(data_of(reading)["properties"]["messages"]["items"])
     assert "wa_message_id" not in message["properties"]
     assert {"account", "limit", "before"} <= query_names(reading)
+
+
+def test_an_offset_too_big_for_the_database_is_rejected(tenant, meta_app):
+    add_account(tenant, meta_app, "111")
+    admin = client_for(add_member(tenant, "offset@acme.test", Membership.Role.ADMIN))
+
+    response = admin.get(inbox_url("whatsapp"), {"offset": "99999999999999999999"})
+
+    assert response.status_code == 400
+    assert "offset" in response.data["errors"]
