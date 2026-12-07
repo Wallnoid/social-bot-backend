@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+from django.utils import timezone
 from rest_framework import serializers
 
 from apps.conversations.names import display_name
@@ -11,7 +12,21 @@ from .models import Appointment
 AGENDA_MAX = timedelta(days=31)
 
 
+class MomentField(serializers.DateTimeField):
+    """A date and time that says its time zone: without it, an hour of Ecuador would be taken
+    as UTC and end up five hours away, with no error."""
+
+    def enforce_timezone(self, value):
+        if timezone.is_naive(value):
+            raise serializers.ValidationError(
+                "Send the time zone too, as in 2030-05-06T15:00:00-05:00."
+            )
+        return super().enforce_timezone(value)
+
+
 class AppointmentSerializer(serializers.ModelSerializer):
+    starts_at = MomentField()
+    ends_at = MomentField()
     created_by = NoteAuthorSerializer(read_only=True, allow_null=True)
 
     class Meta:
@@ -57,8 +72,8 @@ class AgendaQuerySerializer(serializers.Serializer):
     def get_fields(self):
         # `from` is a Python keyword, so the fields cannot be declared as attributes
         return {
-            "from": serializers.DateTimeField(help_text="Start of the time to show."),
-            "to": serializers.DateTimeField(
+            "from": MomentField(help_text="Start of the time to show."),
+            "to": MomentField(
                 help_text=f"End of the time to show, at most {AGENDA_MAX.days} days after `from`."
             ),
         }

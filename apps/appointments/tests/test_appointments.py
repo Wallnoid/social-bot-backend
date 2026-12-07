@@ -403,3 +403,39 @@ def test_an_appointment_that_already_happened_can_be_moved_and_cancelled(member,
 
     assert moved.status_code == 200
     assert cancel(member, contact, appointment_id).status_code == 200
+
+
+@pytest.mark.parametrize("field", ["starts_at", "ends_at"])
+def test_a_new_appointment_with_a_moment_without_its_time_zone_is_rejected(member, contact, field):
+    response = book(member, contact, **{field: "2030-05-06T15:30:00"})
+
+    assert response.status_code == 400
+    assert field in response.data["errors"]
+    assert Appointment.objects.count() == 0
+
+
+@pytest.mark.parametrize("field", ["starts_at", "ends_at"])
+def test_moving_to_a_moment_without_its_time_zone_is_rejected_and_nothing_changes(
+    member, contact, field
+):
+    appointment = book(member, contact).data["data"]
+
+    response = member.patch(
+        f"{appointments_url(contact)}{appointment['id']}/",
+        {field: "2030-05-06T15:30:00"},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert field in response.data["errors"]
+    saved = Appointment.objects.get()
+    assert saved.starts_at == datetime(2030, 5, 6, 15, 0, tzinfo=UTC)
+    assert saved.ends_at == datetime(2030, 5, 6, 15, 45, tzinfo=UTC)
+
+
+def test_a_moment_with_the_time_zone_of_the_business_is_saved_as_that_instant(member, contact):
+    book(member, contact, starts_at="2030-05-06T10:00:00-05:00", ends_at="2030-05-06T11:00:00-0500")
+
+    saved = Appointment.objects.get()
+    assert saved.starts_at == datetime(2030, 5, 6, 15, 0, tzinfo=UTC)
+    assert saved.ends_at == datetime(2030, 5, 6, 16, 0, tzinfo=UTC)

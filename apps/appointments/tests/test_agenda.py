@@ -141,3 +141,11 @@ def test_more_than_31_days_is_rejected_and_31_are_accepted(member):
     assert accepted.status_code == 200
     assert rejected.status_code == 400
     assert "to" in rejected.data["errors"]
+
+
+@pytest.mark.parametrize("field", ["from", "to"])
+def test_a_moment_of_the_agenda_without_its_time_zone_is_rejected(member, field):
+    response = member.get(AGENDA_URL, {**WEEK, field: "2030-05-08T10:00:00"})
+
+    assert response.status_code == 400
+    assert field in response.data["errors"]
