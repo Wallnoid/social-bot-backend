@@ -29,7 +29,7 @@ Channel connections (webhooks, sending, conversations, AI handlers) come from `w
 - `apps/conversations/`: the inbox, one per channel, read through `wanps.inbox`
 - `apps/devtools/`: development only (listed in the local settings, never in production): the `seed_demo` command and the fake Meta (`META_FAKE=true`)
 - `apps/crm/`: the contacts of each business, one per chat, created by themselves from the first message of the chat: their list, file and edit, the stages of the pipeline, the internal notes, the tags and the person in charge of each contact, searching and filtering the list, and merging two contacts
-- `apps/appointments/`: the appointments of a contact (set up for a contact of the business and listed by contact); they are worked under `/api/v1/crm/contacts/<id>/appointments/`
+- `apps/appointments/`: the appointments of a contact (set up for a contact of the business, listed by contact, moved and cancelled; a cancelled one stays, with `cancelled_at`, and cannot be changed again); they are worked under `/api/v1/crm/contacts/<id>/appointments/`
 - Planned apps (not created yet): notifications. Details in `docs/architecture.md`.
 
 ## Business rules
