@@ -76,7 +76,10 @@ class ContactAppointmentsView(generics.GenericAPIView):
 
 
 class AppointmentListView(ContactAppointmentsView):
-    """POST /api/v1/crm/contacts/<id>/appointments/ → set up an appointment for a contact."""
+    """
+    GET /api/v1/crm/contacts/<id>/appointments/ → the appointments of a contact, by start.
+    POST /api/v1/crm/contacts/<id>/appointments/ → set up an appointment for a contact.
+    """
 
     @extend_schema(
         operation_id="v1_appointments_list",

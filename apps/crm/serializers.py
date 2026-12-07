@@ -128,7 +128,7 @@ class ContactOfBusinessField(serializers.PrimaryKeyRelatedField):
 class ContactMergeSerializer(serializers.Serializer):
     contact = ContactOfBusinessField(
         help_text="The contact that goes into the one of the URL: it is deleted, and its chats, "
-        "notes and tags pass to the other."
+        "notes, tags and appointments pass to the other."
     )
 
     def validate_contact(self, value):
