@@ -1,6 +1,6 @@
 # Architecture
 
-> Status: the repo holds the base template (`core`, `accounts`) plus `tenants`, `channels`, `conversations` and the contacts and pipeline of `crm`. Everything marked **planned** does not exist yet; it records the agreed direction, not implemented code.
+> Status: the repo holds the base template (`core`, `accounts`) plus `tenants`, `channels`, `conversations` and the contacts and pipeline of `crm`, and the first appointments. Everything marked **planned** does not exist yet; it records the agreed direction, not implemented code.
 
 ## Overview
 ```
@@ -29,7 +29,7 @@ social-bot-backend (Django + DRF) ──── PostgreSQL
 | `apps.channels` | Connect, list, edit and disconnect a business's channel accounts; the link from each `wanps-core` account to its business | exists |
 | `apps.conversations` (inbox) | List chats and read messages, one inbox per channel, built on `wanps.inbox`. Reply as a person, pause/resume the bot and live updates are planned | partly exists |
 | `apps.crm` (contacts + pipeline) | Contacts (clients), one per chat, created by themselves from the first message; the list, the file, editing, the pipeline stages (also from a chat of the inbox) the internal notes, the tags and the person in charge of each contact, searching and filtering the list, and merging two contacts exist | partly exists |
-| appointments (calendar) | Appointments linked to contacts | planned |
+| `apps.appointments` | Appointments linked to contacts: a member sets one up for a contact and lists a contact's appointments. Changing and cancelling, the agenda and the Google Calendar link are planned | partly exists |
 | notifications | Notify users of new messages, appointments and pipeline changes | planned |
 
 App names are provisional; decide them when each one is built.

@@ -29,7 +29,8 @@ Channel connections (webhooks, sending, conversations, AI handlers) come from `w
 - `apps/conversations/`: the inbox, one per channel, read through `wanps.inbox`
 - `apps/devtools/`: development only (listed in the local settings, never in production): the `seed_demo` command and the fake Meta (`META_FAKE=true`)
 - `apps/crm/`: the contacts of each business, one per chat, created by themselves from the first message of the chat: their list, file and edit, the stages of the pipeline, the internal notes, the tags and the person in charge of each contact, searching and filtering the list, and merging two contacts
-- Planned apps (not created yet): appointments (calendar), notifications. Details in `docs/architecture.md`.
+- `apps/appointments/`: the appointments of a contact (set up for a contact of the business and listed by contact); they are worked under `/api/v1/crm/contacts/<id>/appointments/`
+- Planned apps (not created yet): notifications. Details in `docs/architecture.md`.
 
 ## Business rules
 Summary of the most critical ones (full detail in the imported file below):
@@ -58,6 +59,7 @@ Summary of the most critical ones (full detail in the imported file below):
 - A contact's name written by the team is `custom_name` in the API (`Contact.name`); `name` is only for display (the team's, else the channel's), so edit forms are filled from `custom_name`.
 - The person in charge of a contact (`assigned_to`) is a membership of the business, set with the contact edit (the `id` of the list of members); a member who leaves the business shows as nobody in charge, and the assignment comes back if that membership is restored.
 - Merging two contacts (`merge_contacts`, `apps/crm/models.py`) deletes the one that goes and sets its `merged_into`: that row keeps the identity of its chat, so a new message of the chat finds it (`message_saved`) and the inbox follows `merged_into` to the contact that stays (`contact_of_chat`). A contact's chats are itself plus the contacts merged into it, and a merge re-points the ones already merged so it is always one step. Anything that looks a contact up by its chat must also look at the deleted ones and follow `merged_into`. The contact list takes `last_contact_at` and the search from the contact's own chat and from the chats of the contacts merged into it; the name shown is still the one of the contact that stays.
+- Anything that hangs from a contact must move to the kept contact in `merge_contacts`, and be deleted before the contacts in `seed_demo --reset`.
 - Every business gets the default pipeline stages when it is created (`apps/crm/signals.py`), and every contact always has a stage: anything that creates contacts in bulk must set it.
 - Every change to the stages of a business takes `lock_stages_of` (`apps/crm/views.py`), and anything that puts a contact in a stage checks `stage_was_deleted` (`apps/crm/models.py`) after saving (except the `seed_demo` command, which only runs in development).
 - Deploy with the web, Celery worker and Celery beat services stopped while `migrate` runs: a data step followed by a `NOT NULL` (as in `crm` 0006 and 0007) fails if old code writes rows in between.
