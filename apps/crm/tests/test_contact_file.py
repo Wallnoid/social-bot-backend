@@ -167,3 +167,13 @@ def test_a_contact_whose_account_lost_its_link_to_the_business_is_not_found(
     ChannelAccount.all_objects.filter(pk=link.pk).delete()  # removed for good, not disconnected
 
     assert member.get(file_url(contact)).status_code == 404
+
+
+def test_a_chat_of_a_disconnected_account_comes_without_messages(tenant, meta_app, member):
+    link = add_account(tenant, meta_app, "111", name="Front desk")
+    add_message(link, "593990000001", "Hola", contact_name="Ana")
+    disconnect(link)
+
+    (conversation,) = opened_file(member, Contact.objects.get())["conversations"]
+
+    assert conversation["last_message"] is None

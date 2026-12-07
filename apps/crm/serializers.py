@@ -195,7 +195,9 @@ class ContactConversationSerializer(serializers.Serializer):
     connected = serializers.BooleanField(
         help_text="False when the account was disconnected: the chat cannot be opened."
     )
-    last_message = InboxMessageSerializer(allow_null=True)
+    last_message = InboxMessageSerializer(
+        allow_null=True, help_text="Empty if the account is disconnected."
+    )
 
 
 class ContactFileSerializer(ContactSerializer):
@@ -226,6 +228,8 @@ class ContactFileSerializer(ContactSerializer):
         return ContactConversationSerializer(conversations, many=True).data
 
     def conversation_of(self, chat):
+        connected = not chat.account.channel_account.is_deleted
+        # The inbox does not open the chat of a disconnected account, so none of it is shown
         last = (
             # The chat the inbox opens: the account, its channel and the client
             Message.objects.filter(
@@ -235,12 +239,14 @@ class ContactFileSerializer(ContactSerializer):
             )
             .order_by("-id")
             .first()
+            if connected
+            else None
         )
         return {
             "account": self.get_account(chat),
             "channel": chat.account.channel,
             "contact_id": chat.external_id,
-            "connected": not chat.account.channel_account.is_deleted,
+            "connected": connected,
             "last_message": serialize_message(last) if last else None,
         }
 
