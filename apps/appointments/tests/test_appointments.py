@@ -243,3 +243,163 @@ def test_a_note_longer_than_5000_characters_is_rejected_and_one_of_5000_is_saved
     assert "note" in too_long.data["errors"]
     assert just_fits.status_code == 201
     assert Appointment.objects.count() == 1
+
+
+def appointment_url(contact, appointment_id):
+    return f"{appointments_url(contact)}{appointment_id}/"
+
+
+def booked(member, contact, **fields):
+    response = book(member, contact, note="Limpieza", **fields)
+    assert response.status_code == 201
+    return response.data["data"]["id"]
+
+
+def only_appointment(member, contact):
+    [appointment] = listed(member, contact)["appointments"]
+    return appointment
+
+
+def when(appointment, field):
+    return datetime.fromisoformat(appointment[field])
+
+
+@pytest.mark.parametrize("role", Membership.Role.values)
+def test_any_member_moves_an_appointment_and_the_list_shows_the_new_values(
+    tenant, member, contact, role
+):
+    appointment_id = booked(member, contact)
+    other = client_for(add_member(tenant, "other@acme.test", role))
+
+    response = other.patch(
+        appointment_url(contact, appointment_id),
+        {
+            "starts_at": "2030-06-01T09:00:00Z",
+            "ends_at": "2030-06-01T09:30:00Z",
+            "note": "Control",
+        },
+        format="json",
+    )
+
+    assert response.status_code == 200
+    appointment = only_appointment(member, contact)
+    assert when(appointment, "starts_at") == datetime(2030, 6, 1, 9, 0, tzinfo=UTC)
+    assert when(appointment, "ends_at") == datetime(2030, 6, 1, 9, 30, tzinfo=UTC)
+    assert appointment["note"] == "Control"
+
+
+def test_only_what_is_sent_changes(member, contact):
+    appointment_id = booked(member, contact)
+
+    response = member.patch(
+        appointment_url(contact, appointment_id), {"note": "Control"}, format="json"
+    )
+
+    assert response.status_code == 200
+    appointment = only_appointment(member, contact)
+    assert appointment["note"] == "Control"
+    assert when(appointment, "starts_at") == datetime(2030, 5, 6, 15, 0, tzinfo=UTC)
+    assert when(appointment, "ends_at") == datetime(2030, 5, 6, 15, 45, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"starts_at": "2030-05-06T15:45:00Z"},
+        {"ends_at": "2030-05-06T15:00:00Z"},
+        {"starts_at": "2030-05-07T10:00:00Z", "ends_at": "2030-05-07T09:00:00Z"},
+    ],
+)
+def test_a_change_that_leaves_the_end_not_after_the_start_changes_nothing(member, contact, change):
+    appointment_id = booked(member, contact)
+
+    response = member.patch(appointment_url(contact, appointment_id), change, format="json")
+
+    assert response.status_code == 400
+    assert "ends_at" in response.data["errors"]
+    appointment = only_appointment(member, contact)
+    assert when(appointment, "starts_at") == datetime(2030, 5, 6, 15, 0, tzinfo=UTC)
+    assert when(appointment, "ends_at") == datetime(2030, 5, 6, 15, 45, tzinfo=UTC)
+
+
+def cancel(member, contact, appointment_id):
+    return member.post(f"{appointment_url(contact, appointment_id)}cancel/")
+
+
+@pytest.mark.parametrize("role", Membership.Role.values)
+def test_any_member_cancels_an_appointment_and_it_stays_marked_in_the_list(
+    tenant, member, contact, role
+):
+    appointment_id = booked(member, contact)
+    assert only_appointment(member, contact)["cancelled_at"] is None
+    other = client_for(add_member(tenant, "other@acme.test", role))
+    before = datetime.now(UTC).replace(microsecond=0)
+
+    response = cancel(other, contact, appointment_id)
+
+    assert response.status_code == 200
+    appointment = only_appointment(member, contact)
+    assert appointment["id"] == appointment_id
+    assert before <= when(appointment, "cancelled_at") <= datetime.now(UTC)
+
+
+def test_a_cancelled_appointment_cannot_be_changed_or_cancelled_again(member, contact):
+    appointment_id = booked(member, contact)
+    assert cancel(member, contact, appointment_id).status_code == 200
+    cancelled = only_appointment(member, contact)
+
+    changed = member.patch(
+        appointment_url(contact, appointment_id), {"note": "Control"}, format="json"
+    )
+    again = cancel(member, contact, appointment_id)
+
+    assert (changed.status_code, again.status_code) == (400, 400)
+    assert "cancelled" in str(changed.data["errors"])
+    assert "cancelled" in str(again.data["errors"])
+    assert only_appointment(member, contact) == cancelled
+
+
+def test_the_appointment_of_another_business_is_not_found_and_does_not_change(
+    meta_app, member, contact
+):
+    rival = Tenant.objects.create(name="Rival Clinic")
+    add_message(add_account(rival, meta_app, "222"), "593990000009", "Hola", contact_name="Zoe")
+    theirs = Contact.objects.get(tenant=rival)
+    their_admin = client_for(add_member(rival, "boss@rival.test", Membership.Role.ADMIN))
+    appointment_id = booked(their_admin, theirs)
+    untouched = only_appointment(their_admin, theirs)
+
+    for url_contact in (theirs, contact):
+        url = appointment_url(url_contact, appointment_id)
+        assert member.patch(url, {"note": "Mine"}, format="json").status_code == 404
+        assert cancel(member, url_contact, appointment_id).status_code == 404
+    assert only_appointment(their_admin, theirs) == untouched
+
+
+def test_the_appointment_of_another_contact_is_not_found_and_does_not_change(
+    meta_app, tenant, member, contact
+):
+    add_message(add_account(tenant, meta_app, "333"), "593990000002", "Hola", contact_name="Beto")
+    someone_else = Contact.objects.exclude(pk=contact.pk).get()
+    appointment_id = booked(member, someone_else)
+    untouched = only_appointment(member, someone_else)
+
+    url = appointment_url(contact, appointment_id)
+    assert member.patch(url, {"note": "Wrong contact"}, format="json").status_code == 404
+    assert cancel(member, contact, appointment_id).status_code == 404
+    assert only_appointment(member, someone_else) == untouched
+
+
+def test_an_appointment_that_already_happened_can_be_moved_and_cancelled(member, contact):
+    appointment_id = booked(
+        member, contact, starts_at="2020-01-02T10:00:00Z", ends_at="2020-01-02T10:30:00Z"
+    )
+
+    moved = member.patch(
+        appointment_url(contact, appointment_id),
+        {"starts_at": "2020-01-03T10:00:00Z", "ends_at": "2020-01-03T10:30:00Z"},
+        format="json",
+    )
+
+    assert moved.status_code == 200
+    assert cancel(member, contact, appointment_id).status_code == 200

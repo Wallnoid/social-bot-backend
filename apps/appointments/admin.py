@@ -9,7 +9,7 @@ from .models import Appointment
 
 @admin.register(Appointment)
 class AppointmentAdmin(admin.ModelAdmin):
-    list_display = ["contact", "tenant", "starts_at", "ends_at"]
+    list_display = ["contact", "tenant", "starts_at", "ends_at", "cancelled_at"]
     search_fields = ["contact__external_id", "tenant__name"]
     list_select_related = ["tenant", "contact__account"]
 

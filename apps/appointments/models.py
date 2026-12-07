@@ -16,6 +16,8 @@ class Appointment(BaseModel):
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField()
     note = models.TextField(blank=True)
+    # Empty while the appointment is still on; a cancelled one stays in the agenda
+    cancelled_at = models.DateTimeField(null=True, blank=True)
     # Who set it up; an appointment outlives the account of its creator
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"

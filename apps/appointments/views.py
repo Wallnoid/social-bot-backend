@@ -1,6 +1,8 @@
+from django.db import transaction
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import generics, serializers, status
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -12,8 +14,8 @@ from .models import Appointment
 from .serializers import AppointmentSerializer
 
 
-class AppointmentListView(generics.GenericAPIView):
-    """POST /api/v1/crm/contacts/<id>/appointments/ → set up an appointment for a contact."""
+class ContactAppointmentsView(generics.GenericAPIView):
+    """What the views of the appointments of a contact of the active business share."""
 
     permission_classes = [IsAuthenticated, HasActiveTenant]
     serializer_class = AppointmentSerializer
@@ -25,6 +27,10 @@ class AppointmentListView(generics.GenericAPIView):
         if contact is None:
             raise NotFound("Contact not found.")
         return contact
+
+
+class AppointmentListView(ContactAppointmentsView):
+    """POST /api/v1/crm/contacts/<id>/appointments/ → set up an appointment for a contact."""
 
     @extend_schema(
         operation_id="v1_appointments_list",
@@ -80,3 +86,61 @@ class AppointmentListView(generics.GenericAPIView):
             {"success": True, "data": AppointmentSerializer(appointment).data},
             status=status.HTTP_201_CREATED,
         )
+
+
+class OneAppointmentView(ContactAppointmentsView):
+    """What the views that change one appointment share."""
+
+    def appointment(self):
+        """The appointment, locked until the transaction ends so no other change overwrites it."""
+        appointment = (
+            Appointment.objects.select_for_update(of=("self",))
+            .select_related("created_by")
+            .filter(contact=self.contact(), pk=self.kwargs["appointment_id"])
+            .first()
+        )
+        if appointment is None:
+            raise NotFound("Appointment not found.")
+        if appointment.cancelled_at is not None:
+            raise ValidationError("This appointment is cancelled and cannot be changed.")
+        return appointment
+
+
+class AppointmentDetailView(OneAppointmentView):
+    """PATCH /api/v1/crm/contacts/<id>/appointments/<appointment>/ → move it or edit its note."""
+
+    @extend_schema(
+        request=AppointmentSerializer,
+        responses={
+            200: inline_serializer(
+                "AppointmentUpdatedResponse",
+                {"success": serializers.BooleanField(), "data": AppointmentSerializer()},
+            )
+        },
+    )
+    @transaction.atomic
+    def patch(self, request, contact_id, appointment_id):
+        body = AppointmentSerializer(self.appointment(), data=request.data, partial=True)
+        body.is_valid(raise_exception=True)
+        appointment = body.save()
+        return Response({"success": True, "data": AppointmentSerializer(appointment).data})
+
+
+class AppointmentCancelView(OneAppointmentView):
+    """POST /api/v1/crm/contacts/<id>/appointments/<appointment>/cancel/ → cancel it."""
+
+    @extend_schema(
+        request=None,
+        responses={
+            200: inline_serializer(
+                "AppointmentCancelledResponse",
+                {"success": serializers.BooleanField(), "data": AppointmentSerializer()},
+            )
+        },
+    )
+    @transaction.atomic
+    def post(self, request, contact_id, appointment_id):
+        appointment = self.appointment()
+        appointment.cancelled_at = timezone.now()
+        appointment.save(update_fields=["cancelled_at", "updated_at"])
+        return Response({"success": True, "data": AppointmentSerializer(appointment).data})

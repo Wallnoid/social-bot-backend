@@ -57,3 +57,14 @@ def test_the_team_cannot_add_change_or_delete_appointments(staff_client, appoint
     assert staff_client.get(reverse("admin:appointments_appointment_add")).status_code == 403
     assert staff_client.post(change, {"note": "Changed"}).status_code == 403
     assert staff_client.post(delete, {"post": "yes"}).status_code == 403
+
+
+def test_the_team_sees_which_appointments_are_cancelled(staff_client, appointment):
+    url = reverse("admin:appointments_appointment_changelist")
+    assert "column-cancelled_at" in staff_client.get(url).content.decode()
+    appointment.cancelled_at = datetime(2030, 5, 1, 12, 0, tzinfo=UTC)
+    appointment.save()
+
+    page = staff_client.get(url).content.decode()
+
+    assert "May 1, 2030" in page
