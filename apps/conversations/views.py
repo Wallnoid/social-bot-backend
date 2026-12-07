@@ -6,6 +6,7 @@ which accounts it may look at: only the connected accounts of the active busines
 import logging
 
 import requests
+from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.http import FileResponse, Http404, HttpResponse
@@ -58,6 +59,18 @@ from .serializers import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class SavedFileResponse(FileResponse):
+    """
+    A file sent while it is read. The server is ASGI, where Django reads a plain `FileResponse`
+    whole before sending anything, so this one hands the parts one by one.
+    """
+
+    async def __aiter__(self):
+        parts = iter(self.streaming_content)
+        while (part := await sync_to_async(next)(parts, None)) is not None:
+            yield part
 
 
 class TenantInbox:
@@ -316,7 +329,7 @@ class MessageFileView(APIView):
         if saved is not None:
             # Sent in parts, never read whole; the response closes the file when it ends
             stored, mime_type = saved
-            response = FileResponse(stored, content_type=mime_type)
+            response = SavedFileResponse(stored, content_type=mime_type)
             # The name it sets is the one of the file on the server
             if response.has_header("Content-Disposition"):
                 del response["Content-Disposition"]
