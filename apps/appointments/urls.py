@@ -1,15 +1,21 @@
 """
 URL configuration for the appointments app, mounted under the CRM prefix: an appointment is
-worked from the contact it belongs to.
+worked from the contact it belongs to, and the agenda gives the ones of the whole business.
 """
 
 from django.urls import path
 
-from .views import AppointmentCancelView, AppointmentDetailView, AppointmentListView
+from .views import (
+    AgendaView,
+    AppointmentCancelView,
+    AppointmentDetailView,
+    AppointmentListView,
+)
 
 app_name = "appointments"
 
 urlpatterns = [
+    path("appointments/", AgendaView.as_view(), name="agenda"),
     path(
         "contacts/<uuid:contact_id>/appointments/",
         AppointmentListView.as_view(),

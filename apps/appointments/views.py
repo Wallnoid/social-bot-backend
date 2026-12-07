@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.db.models import Prefetch
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import generics, serializers, status
@@ -8,10 +9,55 @@ from rest_framework.response import Response
 
 from apps.crm.models import Contact
 from apps.crm.serializers import PageQuerySerializer
+from apps.crm.views import channel_name_of_chat
 from apps.tenants.permissions import HasActiveTenant
 
 from .models import Appointment
-from .serializers import AppointmentSerializer
+from .serializers import (
+    AgendaAppointmentSerializer,
+    AgendaQuerySerializer,
+    AppointmentSerializer,
+)
+
+
+class AgendaView(generics.GenericAPIView):
+    """GET /api/v1/crm/appointments/ → the agenda of the active business."""
+
+    permission_classes = [IsAuthenticated, HasActiveTenant]
+
+    @extend_schema(
+        operation_id="v1_agenda_list",
+        parameters=[AgendaQuerySerializer],
+        responses={
+            200: inline_serializer(
+                "AgendaResponse",
+                {
+                    "success": serializers.BooleanField(),
+                    "data": inline_serializer(
+                        "Agenda", {"appointments": AgendaAppointmentSerializer(many=True)}
+                    ),
+                },
+            )
+        },
+    )
+    def get(self, request):
+        query = AgendaQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        since, until = query.validated_data["from"], query.validated_data["to"]
+        contacts = Contact.all_objects.select_related("account").annotate(
+            channel_name=channel_name_of_chat()
+        )
+        appointments = (
+            # Overlaps the asked time: starts before it ends and ends after it starts
+            Appointment.objects.filter(
+                tenant=request.tenant, starts_at__lt=until, ends_at__gt=since
+            )
+            .select_related("created_by")
+            .prefetch_related(Prefetch("contact", queryset=contacts))
+            .order_by("starts_at", "id")
+        )
+        data = {"appointments": AgendaAppointmentSerializer(appointments, many=True).data}
+        return Response({"success": True, "data": data})
 
 
 class ContactAppointmentsView(generics.GenericAPIView):

@@ -1,8 +1,14 @@
+from datetime import timedelta
+
 from rest_framework import serializers
 
+from apps.conversations.names import display_name
 from apps.crm.serializers import NoteAuthorSerializer
 
 from .models import Appointment
+
+# The longest time the agenda gives at once, which keeps the answer small without pages
+AGENDA_MAX = timedelta(days=31)
 
 
 class AppointmentSerializer(serializers.ModelSerializer):
@@ -29,4 +35,39 @@ class AppointmentSerializer(serializers.ModelSerializer):
         ends_at = data.get("ends_at", getattr(self.instance, "ends_at", None))
         if ends_at <= starts_at:
             raise serializers.ValidationError({"ends_at": "The end must be after the start."})
+        return data
+
+
+class AgendaContactSerializer(serializers.Serializer):
+    id = serializers.UUIDField(read_only=True)
+    name = serializers.SerializerMethodField(help_text="The name to show, as in the contact list.")
+
+    def get_name(self, contact) -> str:
+        return display_name(contact.account.channel, contact.name or contact.channel_name)
+
+
+class AgendaAppointmentSerializer(AppointmentSerializer):
+    contact = AgendaContactSerializer(read_only=True)
+
+    class Meta(AppointmentSerializer.Meta):
+        fields = [*AppointmentSerializer.Meta.fields, "contact"]
+
+
+class AgendaQuerySerializer(serializers.Serializer):
+    def get_fields(self):
+        # `from` is a Python keyword, so the fields cannot be declared as attributes
+        return {
+            "from": serializers.DateTimeField(help_text="Start of the time to show."),
+            "to": serializers.DateTimeField(
+                help_text=f"End of the time to show, at most {AGENDA_MAX.days} days after `from`."
+            ),
+        }
+
+    def validate(self, data):
+        if data["to"] <= data["from"]:
+            raise serializers.ValidationError({"to": "The end must be after the start."})
+        if data["to"] - data["from"] > AGENDA_MAX:
+            raise serializers.ValidationError(
+                {"to": f"The agenda covers at most {AGENDA_MAX.days} days."}
+            )
         return data
