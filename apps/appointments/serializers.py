@@ -11,6 +11,8 @@ from .models import Appointment
 # The longest time the agenda gives at once, which keeps the answer small without pages
 AGENDA_MAX = timedelta(days=31)
 
+WEEK_DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
 
 class MomentField(serializers.DateTimeField):
     """A date and time that says its time zone: without it, an hour of Ecuador would be taken
@@ -86,3 +88,63 @@ class AgendaQuerySerializer(serializers.Serializer):
                 {"to": f"The agenda covers at most {AGENDA_MAX.days} days."}
             )
         return data
+
+
+# The end of a day, which a time of Python cannot hold
+MIDNIGHT = "24:00"
+
+
+class HourField(serializers.TimeField):
+    """A time of a day as "HH:MM" text, which is how it is kept and compares in order."""
+
+    def __init__(self, **kwargs):
+        super().__init__(format="%H:%M", input_formats=["%H:%M"], **kwargs)
+
+    def to_internal_value(self, value):
+        return super().to_internal_value(value).strftime("%H:%M")
+
+
+class EndHourField(HourField):
+    def to_internal_value(self, value):
+        return value if value == MIDNIGHT else super().to_internal_value(value)
+
+
+class TimeRangeSerializer(serializers.Serializer):
+    """Hours of one day, in the time zone of the business."""
+
+    start = HourField()
+    end = EndHourField(help_text=f"`{MIDNIGHT}` is the midnight that ends the day.")
+
+    def validate(self, data):
+        if data["end"] <= data["start"]:
+            raise serializers.ValidationError({"end": "The end must be after the start."})
+        return data
+
+
+class WeekHoursSerializer(serializers.Serializer):
+    def get_fields(self):
+        return {day: TimeRangeSerializer(many=True) for day in WEEK_DAYS}
+
+
+class AppointmentSettingsSerializer(serializers.Serializer):
+    hours = WeekHoursSerializer(help_text="The working hours of each day; empty is closed.")
+    appointment_minutes = serializers.IntegerField(
+        allow_null=True,
+        min_value=5,
+        max_value=480,
+        help_text="How long an appointment lasts; empty until it is set.",
+    )
+
+    def validate(self, data):
+        # Empty is only what a business that never saved them reads: saving needs a length
+        if data["appointment_minutes"] is None:
+            raise serializers.ValidationError({"appointment_minutes": "This field is required."})
+        return data
+
+    def validate_hours(self, hours):
+        for day, ranges in hours.items():
+            ranges = sorted(ranges, key=lambda one: one["start"])
+            for before, after in zip(ranges, ranges[1:], strict=False):
+                if after["start"] < before["end"]:
+                    raise serializers.ValidationError({day: "The ranges of a day cannot overlap."})
+        return hours

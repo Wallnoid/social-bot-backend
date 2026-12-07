@@ -10,12 +10,14 @@ from .views import (
     AppointmentCancelView,
     AppointmentDetailView,
     AppointmentListView,
+    AppointmentSettingsView,
 )
 
 app_name = "appointments"
 
 urlpatterns = [
     path("appointments/", AgendaView.as_view(), name="agenda"),
+    path("appointments/settings/", AppointmentSettingsView.as_view(), name="settings"),
     path(
         "contacts/<uuid:contact_id>/appointments/",
         AppointmentListView.as_view(),

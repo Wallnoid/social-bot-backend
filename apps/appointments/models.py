@@ -25,3 +25,18 @@ class Appointment(BaseModel):
 
     def __str__(self):
         return f"{self.contact_id} — {self.starts_at}"
+
+
+class AppointmentSettings(BaseModel):
+    """When a business takes appointments and how long one lasts."""
+
+    # Part of the business: it goes when the business is deleted for good
+    tenant = models.OneToOneField(
+        "tenants.Tenant", on_delete=models.CASCADE, related_name="appointment_settings"
+    )
+    # The ranges of each day of the week, as "HH:MM" in the time zone of the business
+    hours = models.JSONField()
+    appointment_minutes = models.PositiveSmallIntegerField()
+
+    def __str__(self):
+        return f"Appointment settings of {self.tenant_id}"

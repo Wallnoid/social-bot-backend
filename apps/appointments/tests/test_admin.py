@@ -10,7 +10,7 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 from wanps.messaging.models import App
 
-from apps.appointments.models import Appointment
+from apps.appointments.models import Appointment, AppointmentSettings
 from apps.channels.tests.test_manage_accounts import add_account
 from apps.conversations.tests.test_inbox import add_message
 from apps.crm.models import Contact
@@ -68,3 +68,19 @@ def test_the_team_sees_which_appointments_are_cancelled(staff_client, appointmen
     page = staff_client.get(url).content.decode()
 
     assert "May 1, 2030" in page
+
+
+def test_the_team_sees_the_appointment_settings_without_changing_them(staff_client):
+    tenant = Tenant.objects.create(name="Acme Dental")
+    saved = AppointmentSettings.objects.create(tenant=tenant, hours={}, appointment_minutes=45)
+    change = reverse("admin:appointments_appointmentsettings_change", args=[saved.pk])
+    delete = reverse("admin:appointments_appointmentsettings_delete", args=[saved.pk])
+
+    page = staff_client.get(reverse("admin:appointments_appointmentsettings_changelist"))
+
+    assert "Acme Dental" in page.content.decode()
+    assert "45" in page.content.decode()
+    add = reverse("admin:appointments_appointmentsettings_add")
+    assert staff_client.get(add).status_code == 403
+    assert staff_client.post(change, {"appointment_minutes": 10}).status_code == 403
+    assert staff_client.post(delete, {"post": "yes"}).status_code == 403

@@ -10,13 +10,15 @@ from rest_framework.response import Response
 from apps.crm.models import Contact
 from apps.crm.serializers import PageQuerySerializer
 from apps.crm.views import channel_name_of_chat
-from apps.tenants.permissions import HasActiveTenant
+from apps.tenants.permissions import HasActiveTenant, IsTenantAdmin
 
-from .models import Appointment
+from .models import Appointment, AppointmentSettings
 from .serializers import (
+    WEEK_DAYS,
     AgendaAppointmentSerializer,
     AgendaQuerySerializer,
     AppointmentSerializer,
+    AppointmentSettingsSerializer,
 )
 
 
@@ -58,6 +60,53 @@ class AgendaView(generics.GenericAPIView):
         )
         data = {"appointments": AgendaAppointmentSerializer(appointments, many=True).data}
         return Response({"success": True, "data": data})
+
+
+SETTINGS_RESPONSE = inline_serializer(
+    "AppointmentSettingsResponse",
+    {"success": serializers.BooleanField(), "data": AppointmentSettingsSerializer()},
+)
+
+
+class AppointmentSettingsView(generics.GenericAPIView):
+    """
+    GET /api/v1/crm/appointments/settings/ → the working hours and appointment length.
+    PUT /api/v1/crm/appointments/settings/ → an admin replaces them all.
+    """
+
+    permission_classes = [IsAuthenticated, HasActiveTenant]
+
+    def get_permissions(self):
+        permissions = super().get_permissions()
+        if self.request.method == "PUT":
+            permissions.append(IsTenantAdmin())
+        return permissions
+
+    def answer(self, saved):
+        if saved is None:
+            data = {"hours": {day: [] for day in WEEK_DAYS}, "appointment_minutes": None}
+        else:
+            data = AppointmentSettingsSerializer(saved).data
+        return Response({"success": True, "data": data})
+
+    @extend_schema(
+        operation_id="v1_appointment_settings_retrieve", responses={200: SETTINGS_RESPONSE}
+    )
+    def get(self, request):
+        return self.answer(AppointmentSettings.objects.filter(tenant=request.tenant).first())
+
+    @extend_schema(
+        operation_id="v1_appointment_settings_update",
+        request=AppointmentSettingsSerializer,
+        responses={200: SETTINGS_RESPONSE},
+    )
+    def put(self, request):
+        body = AppointmentSettingsSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        saved, _ = AppointmentSettings.objects.update_or_create(
+            tenant=request.tenant, defaults=body.validated_data
+        )
+        return self.answer(saved)
 
 
 class ContactAppointmentsView(generics.GenericAPIView):
