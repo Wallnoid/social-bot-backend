@@ -13,10 +13,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from wanps.messaging.models import Message
 
-from apps.tenants.models import Membership
+from apps.tenants.models import Membership, Tenant
 from apps.tenants.permissions import HasActiveTenant, IsTenantAdmin
 
-from .models import Contact, Note, Stage, Tag, merge_contacts
+from .models import Contact, Note, Stage, Tag, lock_contact, merge_contacts
 from .serializers import (
     NOBODY,
     ContactEditSerializer,
@@ -121,6 +121,9 @@ def lock_stages_of(tenant):
     Lock the stages of a business until the transaction ends, so changes to its pipeline
     happen one at a time. Every change to the stages takes this lock.
     """
+    # The business first: locking the stages alone does not show, once the wait is over, the
+    # ones the other change added. `no_key` lets contacts and the rest keep being saved
+    Tenant.objects.select_for_update(no_key=True).get(pk=tenant.pk)
     return list(Stage.objects.select_for_update().filter(tenant=tenant))
 
 
@@ -534,10 +537,11 @@ class NoteListView(generics.GenericAPIView):
             )
         },
     )
+    @transaction.atomic
     def post(self, request, contact_id):
         body = NoteSerializer(data=request.data)
         body.is_valid(raise_exception=True)
-        note = body.save(contact=self.contact(), author=request.user)
+        note = body.save(contact=contact_to_write(request, contact_id), author=request.user)
         return Response(
             {"success": True, "data": NoteSerializer(note).data}, status=status.HTTP_201_CREATED
         )
@@ -577,7 +581,9 @@ class NoteDetailView(generics.GenericAPIView):
             )
         },
     )
+    @transaction.atomic
     def patch(self, request, contact_id, note_id):
+        contact_to_write(request, contact_id)
         note = self.note()
         # Only its author rewrites a note, not even an admin: the words are the author's
         if note.author_id != request.user.pk:
@@ -595,7 +601,9 @@ class NoteDetailView(generics.GenericAPIView):
             )
         }
     )
+    @transaction.atomic
     def delete(self, request, contact_id, note_id):
+        contact_to_write(request, contact_id)
         note = self.note()
         if note.author_id != request.user.pk and request.membership.role != Membership.Role.ADMIN:
             raise PermissionDenied("Only the author of a note or an admin can delete it.")
@@ -603,9 +611,9 @@ class NoteDetailView(generics.GenericAPIView):
         return Response({"success": True, "message": "Note deleted."})
 
 
-def contact_of_business(request, contact_id):
-    """A contact of the active business, else 404."""
-    contact = Contact.objects.filter(tenant=request.tenant, pk=contact_id).first()
+def contact_to_write(request, contact_id):
+    """A contact of the active business, else 404, locked for a write (see `lock_contact`)."""
+    contact = lock_contact(request.tenant, contact_id)
     if contact is None:
         raise NotFound("Contact not found.")
     return contact
@@ -636,10 +644,11 @@ class ContactTagListView(generics.GenericAPIView):
             )
         },
     )
+    @transaction.atomic
     def post(self, request, contact_id):
         body = TagNameSerializer(data=request.data)
         body.is_valid(raise_exception=True)
-        contact = contact_of_business(request, contact_id)
+        contact = contact_to_write(request, contact_id)
         name = body.validated_data["name"]
         tag = find_tag(request.tenant, name)
         if tag is None:
@@ -672,8 +681,9 @@ class ContactTagDetailView(generics.GenericAPIView):
             )
         }
     )
+    @transaction.atomic
     def delete(self, request, contact_id, tag_id):
-        contact = contact_of_business(request, contact_id)
+        contact = contact_to_write(request, contact_id)
         tag = Tag.objects.filter(tenant=request.tenant, pk=tag_id).first()
         if tag is None:
             raise NotFound("Tag not found.")

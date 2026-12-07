@@ -8,6 +8,7 @@ account of the business sees them.
 from django.conf import settings
 from django.db import models
 from django.db.models.functions import Lower
+from django.utils import timezone
 
 from apps.core.models import BaseModel
 
@@ -42,10 +43,17 @@ def stage_was_deleted(stage_id):
     """
     Whether a stage was deleted while a contact was being put in it.
 
-    Called right after saving the contact, in the same transaction: the save waits for an admin
-    who is deleting the stage (deleting locks the stages), and once it is done this sees it.
+    Called in the transaction that puts the contact there. It waits for an admin who is deleting
+    the stage, and holds off one who starts later until that transaction ends: the delete then
+    sees the contact. Saving alone does not wait, the foreign key is only checked at commit.
+    A contact that already exists is checked before saving it, so the stage is locked before the
+    contact, as the delete does.
     """
-    return Stage.all_objects.filter(pk=stage_id, is_deleted=True).exists()
+    # Shared, so the contacts that enter a stage do not wait for each other
+    (stage,) = Stage.all_objects.raw(
+        "SELECT id, is_deleted FROM crm_stage WHERE id = %s FOR SHARE", [stage_id]
+    )
+    return stage.is_deleted
 
 
 class Tag(BaseModel):
@@ -115,6 +123,19 @@ class Contact(BaseModel):
         return f"{self.account} — {self.external_id}"
 
 
+def lock_contact(tenant, contact_id):
+    """
+    The contact of a business, locked until the transaction ends, or None if it has none.
+
+    Every write on a contact, or on what hangs from it, takes this first: a merge of the contact
+    waits for the write and takes it along, and a write that comes during a merge waits for it
+    and finds the contact gone.
+    """
+    return (
+        Contact.objects.select_for_update(no_key=True).filter(tenant=tenant, pk=contact_id).first()
+    )
+
+
 class Note(BaseModel):
     """An internal note the team writes on a contact; the clients never see it."""
 
@@ -151,6 +172,9 @@ def merge_contacts(kept, absorbed):
     kept.tags.add(*absorbed.tags.all())
     # The contacts absorbed before now belong to `kept`, so a chat is always one step away
     Contact.all_objects.filter(merged_into=absorbed).update(merged_into=kept)
+    # Deleted in one single write: a row written twice in a transaction has its foreign keys
+    # checked again at commit, and that of its stage deadlocks with a delete of the stage
     absorbed.merged_into = kept
-    absorbed.save(update_fields=["merged_into", "updated_at"])
-    absorbed.soft_delete()
+    absorbed.is_deleted = True
+    absorbed.deleted_at = timezone.now()
+    absorbed.save(update_fields=["merged_into", "is_deleted", "deleted_at", "updated_at"])

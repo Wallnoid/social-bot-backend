@@ -42,7 +42,7 @@ def message_saved(sender, instance, created, **kwargs):
                     "stage_id": lambda: first_stages([link.tenant_id]).get(link.tenant_id),
                 },
             )
-            if created and stage_was_deleted(contact.stage_id):
+            while created and stage_was_deleted(contact.stage_id):
                 # The first stage was deleted while the contact was created: the new first one
                 contact.stage_id = first_stages([link.tenant_id])[link.tenant_id]
                 contact.save(update_fields=["stage", "updated_at"])

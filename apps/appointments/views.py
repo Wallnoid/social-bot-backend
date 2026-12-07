@@ -7,7 +7,7 @@ from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from apps.crm.models import Contact
+from apps.crm.models import Contact, lock_contact
 from apps.crm.serializers import PageQuerySerializer
 from apps.crm.views import channel_name_of_chat
 from apps.tenants.permissions import HasActiveTenant, IsTenantAdmin
@@ -123,6 +123,13 @@ class ContactAppointmentsView(generics.GenericAPIView):
             raise NotFound("Contact not found.")
         return contact
 
+    def contact_to_write(self):
+        """The contact, locked for a write on what hangs from it (see `lock_contact`)."""
+        contact = lock_contact(self.request.tenant, self.kwargs["contact_id"])
+        if contact is None:
+            raise NotFound("Contact not found.")
+        return contact
+
 
 class AppointmentListView(ContactAppointmentsView):
     """
@@ -175,10 +182,11 @@ class AppointmentListView(ContactAppointmentsView):
             )
         },
     )
+    @transaction.atomic
     def post(self, request, contact_id):
         body = AppointmentSerializer(data=request.data)
         body.is_valid(raise_exception=True)
-        contact = self.contact()
+        contact = self.contact_to_write()
         appointment = body.save(tenant=contact.tenant, contact=contact, created_by=request.user)
         return Response(
             {"success": True, "data": AppointmentSerializer(appointment).data},
@@ -194,7 +202,7 @@ class OneAppointmentView(ContactAppointmentsView):
         appointment = (
             Appointment.objects.select_for_update(of=("self",))
             .select_related("created_by")
-            .filter(contact=self.contact(), pk=self.kwargs["appointment_id"])
+            .filter(contact=self.contact_to_write(), pk=self.kwargs["appointment_id"])
             .first()
         )
         if appointment is None:

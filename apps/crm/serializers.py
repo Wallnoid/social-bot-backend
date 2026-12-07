@@ -2,6 +2,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+from rest_framework.exceptions import NotFound
 from wanps.inbox.services import serialize_message
 from wanps.messaging.models import Message
 
@@ -10,7 +11,7 @@ from apps.conversations.names import account_of, display_name
 from apps.conversations.serializers import InboxAccountSerializer, InboxMessageSerializer
 from apps.tenants.models import Membership
 
-from .models import Contact, Note, Stage, Tag, stage_was_deleted
+from .models import Contact, Note, Stage, Tag, lock_contact, stage_was_deleted
 
 
 class ContactStageSerializer(serializers.Serializer):
@@ -179,9 +180,11 @@ class ContactEditSerializer(serializers.ModelSerializer):
         for field, value in validated_data.items():
             setattr(contact, field, value)
         with transaction.atomic():
-            contact.save(update_fields=[*validated_data, "updated_at"])
             if "stage" in validated_data and stage_was_deleted(contact.stage_id):
                 raise serializers.ValidationError({"stage": ["This stage was just deleted."]})
+            if lock_contact(contact.tenant_id, contact.pk) is None:
+                raise NotFound("Contact not found.")
+            contact.save(update_fields=[*validated_data, "updated_at"])
         return contact
 
 
