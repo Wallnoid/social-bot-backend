@@ -4,6 +4,7 @@ Two requests that change the same thing at the same instant, each on its own dat
 
 import threading
 import time
+from uuid import UUID
 
 import pytest
 from django.db import connection, transaction
@@ -12,7 +13,7 @@ from wanps.messaging.models import App
 from apps.appointments.models import Appointment
 from apps.channels.tests.test_manage_accounts import add_account
 from apps.conversations.tests.test_inbox import add_message
-from apps.crm.models import Contact, Note, Stage
+from apps.crm.models import Contact, Note, Stage, lock_contact
 from apps.tenants.models import Membership, Tenant
 from apps.tenants.tests.helpers import add_member, client_for
 
@@ -22,7 +23,8 @@ CONTACTS_URL = "/api/v1/crm/contacts/"
 STAGES_URL = "/api/v1/crm/stages/"
 
 
-def someone_waits_for_a_lock():
+def waiting_for_a_lock():
+    """How many connections are waiting for a lock."""
     with connection.cursor() as cursor:
         # The activity is cached for the whole transaction unless it is cleared
         cursor.execute("SELECT pg_stat_clear_snapshot()")
@@ -30,7 +32,7 @@ def someone_waits_for_a_lock():
             "SELECT count(*) FROM pg_stat_activity "
             "WHERE datname = current_database() AND wait_event_type = 'Lock'"
         )
-        return cursor.fetchone()[0] > 0
+        return cursor.fetchone()[0]
 
 
 def at_the_same_time(first, second):
@@ -53,7 +55,7 @@ def at_the_same_time(first, second):
         first_answer = first()
         thread.start()
         deadline = time.monotonic() + 15
-        while thread.is_alive() and not someone_waits_for_a_lock():
+        while thread.is_alive() and not waiting_for_a_lock():
             assert time.monotonic() < deadline, "The second request neither ended nor waited"
             time.sleep(0.05)
     thread.join(15)
@@ -61,6 +63,38 @@ def at_the_same_time(first, second):
     if "error" in outcome:
         raise outcome["error"]
     return first_answer, outcome["answer"]
+
+
+def queued_behind(hold, *requests):
+    """
+    Take a lock with `hold`, send each of the `requests` on its own connection once the one before
+    is waiting, and release the lock. Returns what each one answered.
+    """
+    outcomes = [{} for _ in requests]
+
+    def run(request, outcome):
+        try:
+            outcome["answer"] = request()
+        except BaseException as error:
+            outcome["error"] = error
+        finally:
+            connection.close()
+
+    threads = [threading.Thread(target=run, args=pair) for pair in zip(requests, outcomes, strict=True)]
+    with transaction.atomic():
+        hold()
+        for waiting, thread in enumerate(threads, start=1):
+            thread.start()
+            deadline = time.monotonic() + 15
+            while waiting_for_a_lock() < waiting:
+                assert time.monotonic() < deadline, "A request did not wait"
+                time.sleep(0.05)
+    for thread, outcome in zip(threads, outcomes, strict=True):
+        thread.join(15)
+        assert not thread.is_alive()
+        if "error" in outcome:
+            raise outcome["error"]
+    return [outcome["answer"] for outcome in outcomes]
 
 
 @pytest.fixture
@@ -280,3 +314,31 @@ def test_merging_while_the_stage_of_the_contact_that_goes_is_deleted_works(
     assert (merged.status_code, deleted.status_code) == (200, 200)
     assert not Contact.objects.filter(pk=gone.pk).exists()
     assert Stage.all_objects.get(pk=old.pk).is_deleted
+
+
+def test_merging_two_contacts_of_a_stage_being_deleted_does_not_deadlock(
+    tenant, account, admin, member
+):
+    old, nuevo = stage_called(tenant, "Interesado"), stage_called(tenant, "Nuevo")
+    # A merge locks them by id and a delete of the stage as it finds them: saved the other way round
+    second, first = [
+        Contact.objects.create(
+            id=UUID(int=number),
+            tenant=tenant,
+            account=account.account,
+            external_id=f"59399000000{number}",
+            stage=old,
+        )
+        for number in (2, 1)
+    ]
+    for contact in (first, second):
+        add_message(account, contact.external_id, "Hola")
+
+    merged, deleted = queued_behind(
+        lambda: lock_contact(tenant, first.pk),
+        lambda: merge(member, first, second),
+        lambda: delete_stage(admin, old, nuevo),
+    )
+
+    assert (merged.status_code, deleted.status_code) == (200, 200)
+    assert Contact.objects.get().stage == nuevo

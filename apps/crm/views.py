@@ -273,6 +273,9 @@ class ContactMergeView(ContactFileMixin, generics.GenericAPIView):
         # Answering needs the file: a contact that cannot give it is refused before anything merges
         self.file_of(contact_id)
         with transaction.atomic():
+            # The lock the changes to the stages take first: a delete of a stage writes all its
+            # contacts in no set order, so it and a merge happen one after another
+            Tenant.objects.select_for_update(no_key=True).get(pk=request.tenant.pk)
             # Locked in a fixed order, so two merges of the same contacts do not wait for each
             # other, and read again: the contact may have been merged since the body was checked
             wanted = [contact_id, body.validated_data["contact"].pk]
