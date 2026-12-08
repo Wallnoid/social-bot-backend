@@ -171,6 +171,20 @@ def test_opening_it_again_serves_the_saved_file_without_calling_meta(admin, tena
     meta.assert_not_called()
 
 
+def test_a_saved_file_is_sent_in_big_parts(admin, tenant, meta_app):
+    link = add_account(tenant, meta_app, "111")
+    message = add_file_message(link, whatsapp_file("image", mime_type="image/jpeg"))
+    content = b"x" * (200 * 1024)
+    with patch("requests.get", side_effect=meta_gives(content)):
+        open_file(admin, link, message)
+
+    parts = list(open_file(admin, link, message).streaming_content)
+
+    # Each part is a trip to another thread: with small ones a big file takes thousands
+    assert b"".join(parts) == content
+    assert len(parts) == 4
+
+
 @pytest.mark.parametrize("role", Membership.Role.values)
 def test_any_role_of_the_business_can_open_a_file(tenant, meta_app, role):
     link = add_account(tenant, meta_app, "111")

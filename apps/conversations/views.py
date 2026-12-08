@@ -67,6 +67,9 @@ class SavedFileResponse(FileResponse):
     whole before sending anything, so this one hands the parts one by one.
     """
 
+    # Each part is read in another thread: the 4 KB of Django make a big file take thousands
+    block_size = 64 * 1024
+
     async def __aiter__(self):
         parts = iter(self.streaming_content)
         while (part := await sync_to_async(next)(parts, None)) is not None:
