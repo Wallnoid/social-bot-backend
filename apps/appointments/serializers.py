@@ -26,6 +26,19 @@ class MomentField(serializers.DateTimeField):
         return super().enforce_timezone(value)
 
 
+class CalendarSerializer(serializers.Serializer):
+    connected = serializers.BooleanField()
+    email = serializers.EmailField(allow_null=True, help_text="Empty while not connected.")
+
+
+class GoogleReturnSerializer(serializers.Serializer):
+    """What Google added to the address of the frontend page, as it came."""
+
+    state = serializers.CharField()
+    code = serializers.CharField(required=False)
+    error = serializers.CharField(required=False)
+
+
 class AppointmentSerializer(serializers.ModelSerializer):
     starts_at = MomentField()
     ends_at = MomentField()

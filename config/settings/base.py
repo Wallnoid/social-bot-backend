@@ -76,6 +76,7 @@ THIRD_PARTY_APPS = [
     "wanps.messenger",
     "wanps.instagram",
     "wanps.inbox",
+    "wanps.calendar",
 ]
 
 LOCAL_APPS = [
@@ -309,6 +310,10 @@ FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:3000")
 
 # Seconds a password link (e.g. the one emailed to a new admin) stays valid
 PASSWORD_RESET_TIMEOUT = env.int("PASSWORD_RESET_TIMEOUT", default=60 * 60 * 24 * 7)
+
+# Google Calendar (wanps.calendar): the OAuth client of the platform, one for every business
+WANPS_GOOGLE_CLIENT_ID = env("WANPS_GOOGLE_CLIENT_ID", default="")
+WANPS_GOOGLE_CLIENT_SECRET = env("WANPS_GOOGLE_CLIENT_SECRET", default="")
 
 # Channels (wanps-core): many accounts stored in the database, secrets encrypted with this key
 WANPS_MULTITENANT = True

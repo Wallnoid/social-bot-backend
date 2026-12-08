@@ -1,24 +1,31 @@
+from django.conf import settings
+from django.core import signing
 from django.db import transaction
 from django.db.models import Prefetch
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import generics, serializers, status
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import ErrorDetail, NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from wanps.calendar import google
+from wanps.calendar.models import CalendarConnection
 
 from apps.crm.models import Contact, lock_contact
 from apps.crm.serializers import PageQuerySerializer
 from apps.crm.views import channel_name_of_chat
+from apps.tenants.models import Tenant
 from apps.tenants.permissions import HasActiveTenant, IsTenantAdmin
 
-from .models import Appointment, AppointmentSettings
+from .models import Appointment, AppointmentSettings, BusinessCalendar
 from .serializers import (
     WEEK_DAYS,
     AgendaAppointmentSerializer,
     AgendaQuerySerializer,
     AppointmentSerializer,
     AppointmentSettingsSerializer,
+    CalendarSerializer,
+    GoogleReturnSerializer,
 )
 
 
@@ -107,6 +114,127 @@ class AppointmentSettingsView(generics.GenericAPIView):
             tenant=request.tenant, defaults=body.validated_data
         )
         return self.answer(saved)
+
+
+CALENDAR_RESPONSE = inline_serializer(
+    "CalendarResponse",
+    {"success": serializers.BooleanField(), "data": CalendarSerializer()},
+)
+
+
+def calendar_of(tenant):
+    """What the API says of the calendar of a business: never its keys."""
+    calendar = BusinessCalendar.objects.filter(tenant=tenant).select_related("connection").first()
+    data = {
+        "connected": calendar is not None,
+        "email": calendar.connection.email if calendar else None,
+    }
+    return Response({"success": True, "data": data})
+
+
+class CalendarView(generics.GenericAPIView):
+    """GET /api/v1/crm/appointments/calendar/ → the calendar the business connected."""
+
+    permission_classes = [IsAuthenticated, HasActiveTenant]
+
+    @extend_schema(operation_id="v1_calendar_retrieve", responses={200: CALENDAR_RESPONSE})
+    def get(self, request):
+        return calendar_of(request.tenant)
+
+
+# Separates the signed attempts of this flow from any other signed value
+CONNECTION_SALT = "appointments.google-calendar"
+# The time an admin has to give the permission in Google
+CONNECTION_SECONDS = 10 * 60
+
+
+def google_redirect_uri():
+    """The page of the frontend Google brings the admin back to."""
+    # Google compares it letter by letter with the one registered: no double slash
+    return f"{settings.FRONTEND_URL.rstrip('/')}/calendar/google/callback"
+
+
+class GoogleCalendarStartView(generics.GenericAPIView):
+    """POST /api/v1/crm/appointments/calendar/google/start/ → where to give the permission."""
+
+    permission_classes = [IsAuthenticated, HasActiveTenant, IsTenantAdmin]
+
+    @extend_schema(
+        operation_id="v1_calendar_google_start",
+        request=None,
+        responses={
+            200: inline_serializer(
+                "CalendarStartResponse",
+                {
+                    "success": serializers.BooleanField(),
+                    "data": inline_serializer(
+                        "CalendarStart", {"authorization_url": serializers.URLField()}
+                    ),
+                },
+            )
+        },
+    )
+    def post(self, request):
+        # Google returns it as sent: it ties the attempt to this business
+        state = signing.dumps({"tenant": str(request.tenant.pk)}, salt=CONNECTION_SALT)
+        try:
+            url = google.authorization_url(google_redirect_uri(), state)
+        except google.GoogleError as error:
+            raise refusal(error.code, str(error)) from error
+        return Response({"success": True, "data": {"authorization_url": url}})
+
+
+@transaction.atomic
+def save_calendar(tenant, grant):
+    """Connect the calendar of the permission, in place of the one the business had."""
+    # Two connections of one business happen one after another: it has one calendar
+    Tenant.objects.select_for_update(no_key=True).get(pk=tenant.pk)
+    calendar = BusinessCalendar.objects.filter(tenant=tenant).select_related("connection").first()
+    connection = calendar.connection if calendar else CalendarConnection()
+    connection.email, connection.refresh_token = grant.email, grant.refresh_token
+    connection.save()
+    if calendar is None:
+        BusinessCalendar.objects.create(tenant=tenant, connection=connection)
+
+
+def refusal(code, message):
+    """A connection that did not happen, with a stable code for the frontend."""
+    return ValidationError({"non_field_errors": [ErrorDetail(message, code=code)]})
+
+
+class GoogleCalendarFinishView(generics.GenericAPIView):
+    """POST /api/v1/crm/appointments/calendar/google/finish/ → connect what Google returned."""
+
+    permission_classes = [IsAuthenticated, HasActiveTenant, IsTenantAdmin]
+
+    @extend_schema(
+        operation_id="v1_calendar_google_finish",
+        request=GoogleReturnSerializer,
+        responses={200: CALENDAR_RESPONSE},
+    )
+    def post(self, request):
+        body = GoogleReturnSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        returned = body.validated_data
+        invalid = refusal(
+            "expired_attempt", "This connection attempt is no longer valid. Start it again."
+        )
+        try:
+            attempt = signing.loads(
+                returned["state"], salt=CONNECTION_SALT, max_age=CONNECTION_SECONDS
+            )
+        except signing.BadSignature as error:
+            raise invalid from error
+        if attempt["tenant"] != str(request.tenant.pk):
+            raise invalid
+        if "code" not in returned:
+            raise refusal("cancelled", "The permission was not given in Google.")
+        try:
+            grant = google.exchange_code(returned["code"], google_redirect_uri())
+        except google.GoogleError as error:
+            raise refusal(error.code, str(error)) from error
+        save_calendar(request.tenant, grant)
+        return calendar_of(request.tenant)
 
 
 class ContactAppointmentsView(generics.GenericAPIView):

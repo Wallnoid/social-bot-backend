@@ -27,6 +27,21 @@ class Appointment(BaseModel):
         return f"{self.contact_id} — {self.starts_at}"
 
 
+class BusinessCalendar(BaseModel):
+    """The calendar a business connected, kept by `wanps.calendar`."""
+
+    # Part of the business: it goes when the business is deleted for good
+    tenant = models.OneToOneField(
+        "tenants.Tenant", on_delete=models.CASCADE, related_name="calendar"
+    )
+    connection = models.OneToOneField(
+        "wanps_calendar.CalendarConnection", on_delete=models.CASCADE, related_name="+"
+    )
+
+    def __str__(self):
+        return f"Calendar of {self.tenant_id}"
+
+
 class AppointmentSettings(BaseModel):
     """When a business takes appointments and how long one lasts."""
 
