@@ -29,7 +29,7 @@ social-bot-backend (Django + DRF) ──── PostgreSQL
 | `apps.channels` | Connect, list, edit and disconnect a business's channel accounts; the link from each `wanps-core` account to its business | exists |
 | `apps.conversations` (inbox) | List chats and read messages, one inbox per channel, built on `wanps.inbox`. Reply as a person, pause/resume the bot and live updates are planned | partly exists |
 | `apps.crm` (contacts + pipeline) | Contacts (clients), one per chat, created by themselves from the first message; the list, the file, editing, the pipeline stages (also from a chat of the inbox) the internal notes, the tags and the person in charge of each contact, searching and filtering the list, and merging two contacts exist | partly exists |
-| `apps.appointments` | Appointments linked to contacts: a member sets one up for a contact, lists a contact's appointments, moves them and cancels them, and sees the agenda of the business between two moments; an admin sets its working hours and appointment length. The Google Calendar link is planned | partly exists |
+| `apps.appointments` | Appointments linked to contacts: a member sets one up for a contact, lists a contact's appointments, moves them and cancels them, and sees the agenda of the business between two moments; an admin sets its working hours and appointment length and connects its Google Calendar (`wanps.calendar`). Sending appointments to it and reading its busy times are planned | partly exists |
 | notifications | Notify users of new messages, appointments and pipeline changes | planned |
 
 App names are provisional; decide them when each one is built.
@@ -42,6 +42,7 @@ App names are provisional; decide them when each one is built.
 ## External integrations
 - `wanps-core` (sibling repo `../wanps-core`): channels, messaging tables, AI handlers. Installed from its private GitHub repo, pinned to a release tag (Docker builds get the token as a build secret). Settings: `WANPS_MULTITENANT` and `WANPS_ENCRYPTION_KEY`; the Meta Apps are stored in the database.
 - Meta: WhatsApp Business API (Cloud), Messenger, Instagram DMs, through `wanps-core`.
+- Google Calendar through `wanps.calendar`: one OAuth client for the platform (`WANPS_GOOGLE_CLIENT_ID`, `WANPS_GOOGLE_CLIENT_SECRET`), one connected calendar per business.
 - LLM providers through `wanps.ai`. The AI of the platform is set in `.env` (`WANPS_AI_*`); an account can have its own. Only the Gemini SDK is installed (the `gemini` extra of `wanps-core`): for OpenAI or Anthropic, add their extra in `pyproject.toml`.
 
 ## Technical decisions
