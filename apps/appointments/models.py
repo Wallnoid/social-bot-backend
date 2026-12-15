@@ -23,6 +23,11 @@ class Appointment(BaseModel):
         settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"
     )
 
+    # The event of this appointment in the Google Calendar of the business, once it is there,
+    # and the Google account whose calendar holds it (a business can connect another account)
+    google_event_id = models.CharField(max_length=255, blank=True)
+    google_account = models.EmailField(blank=True)
+
     def __str__(self):
         return f"{self.contact_id} — {self.starts_at}"
 
