@@ -103,6 +103,18 @@ class AgendaQuerySerializer(serializers.Serializer):
         return data
 
 
+class SlotSerializer(serializers.Serializer):
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+
+
+class FreeHoursSerializer(serializers.Serializer):
+    slots = SlotSerializer(many=True)
+    google_failed = serializers.BooleanField(
+        help_text="Google could not say when it is busy: the slots only count the appointments."
+    )
+
+
 # The end of a day, which a time of Python cannot hold
 MIDNIGHT = "24:00"
 

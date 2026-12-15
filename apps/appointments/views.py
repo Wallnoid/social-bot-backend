@@ -1,3 +1,5 @@
+import logging
+
 from django.conf import settings
 from django.core import signing
 from django.db import transaction
@@ -17,6 +19,7 @@ from apps.crm.views import channel_name_of_chat
 from apps.tenants.models import Tenant
 from apps.tenants.permissions import HasActiveTenant, IsTenantAdmin
 
+from .free_hours import taken_by_appointments, without_taken, working_slots
 from .models import Appointment, AppointmentSettings, BusinessCalendar
 from .serializers import (
     WEEK_DAYS,
@@ -25,8 +28,11 @@ from .serializers import (
     AppointmentSerializer,
     AppointmentSettingsSerializer,
     CalendarSerializer,
+    FreeHoursSerializer,
     GoogleReturnSerializer,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class AgendaView(generics.GenericAPIView):
@@ -67,6 +73,57 @@ class AgendaView(generics.GenericAPIView):
         )
         data = {"appointments": AgendaAppointmentSerializer(appointments, many=True).data}
         return Response({"success": True, "data": data})
+
+
+class FreeHoursView(generics.GenericAPIView):
+    """GET /api/v1/crm/appointments/free-hours/?from=&to= → the slots nothing takes."""
+
+    permission_classes = [IsAuthenticated, HasActiveTenant]
+
+    @extend_schema(
+        operation_id="v1_free_hours_list",
+        parameters=[AgendaQuerySerializer],
+        responses={
+            200: inline_serializer(
+                "FreeHoursResponse",
+                {"success": serializers.BooleanField(), "data": FreeHoursSerializer()},
+            )
+        },
+    )
+    def get(self, request):
+        query = AgendaQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        since, until = query.validated_data["from"], query.validated_data["to"]
+        hours = AppointmentSettings.objects.filter(tenant=request.tenant).first()
+        if hours is None:
+            return free_hours_answer([], False)
+        slots = working_slots(hours.hours, hours.appointment_minutes, since, until, timezone.now())
+        taken = taken_by_appointments(request.tenant, since, until)
+        # What the team has in its calendar besides these appointments
+        busy, google_failed = busy_in_google(request.tenant, since, until)
+        taken += [(one.starts_at, one.ends_at) for one in busy]
+        return free_hours_answer(without_taken(slots, taken), google_failed)
+
+
+def busy_in_google(tenant, since, until):
+    """When the calendar of the business is busy, and whether Google could not be asked."""
+    calendar = BusinessCalendar.objects.filter(tenant=tenant).select_related("connection").first()
+    if calendar is None:
+        return [], False
+    try:
+        return google.busy_times(calendar.connection, since, until), False
+    except Exception:
+        # Whatever went wrong with Google, the free hours still answer, from the appointments
+        logger.exception("Could not read the busy times of the calendar of %s", tenant.pk)
+        return [], True
+
+
+def free_hours_answer(slots, google_failed):
+    data = {
+        "slots": [{"starts_at": start, "ends_at": end} for start, end in slots],
+        "google_failed": google_failed,
+    }
+    return Response({"success": True, "data": FreeHoursSerializer(data).data})
 
 
 SETTINGS_RESPONSE = inline_serializer(

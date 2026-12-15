@@ -12,6 +12,7 @@ from .views import (
     AppointmentListView,
     AppointmentSettingsView,
     CalendarView,
+    FreeHoursView,
     GoogleCalendarFinishView,
     GoogleCalendarStartView,
 )
@@ -21,6 +22,7 @@ app_name = "appointments"
 urlpatterns = [
     path("appointments/", AgendaView.as_view(), name="agenda"),
     path("appointments/settings/", AppointmentSettingsView.as_view(), name="settings"),
+    path("appointments/free-hours/", FreeHoursView.as_view(), name="free-hours"),
     path("appointments/calendar/", CalendarView.as_view(), name="calendar"),
     path(
         "appointments/calendar/google/start/",
