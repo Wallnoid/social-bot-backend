@@ -47,7 +47,7 @@ dependencies = [
     "channels-redis>=4.2",
 
     # Channels (WhatsApp, Messenger, Instagram); private repo, pinned to a release tag
-    "wanps-core[multitenant,gemini] @ git+https://github.com/Wanp-s/wanps-core.git@v0.9.0",
+    "wanps-core[multitenant,gemini] @ git+https://github.com/Wanp-s/wanps-core.git@v0.10.0",
 ]
 
 [project.optional-dependencies]
