@@ -321,3 +321,18 @@ def test_the_same_account_in_other_capitals_is_the_same_calendar(
 
     in_google.create.assert_not_called()
     in_google.update.assert_called_once()
+
+
+def test_a_job_queued_before_disconnecting_the_calendar_sends_nothing(
+    tenant, contact, member, calendar, in_google
+):
+    # Saved but not committed yet: the job is still to run
+    appointment_id = set_up(member, contact)
+    admin = client_for(add_member(tenant, "admin@acme.test", Membership.Role.ADMIN))
+    with patch("requests.post"):
+        assert admin.delete("/api/v1/crm/appointments/calendar/").status_code == 200
+
+    send_to_google(appointment_id)
+
+    for call in (in_google.create, in_google.update, in_google.delete):
+        call.assert_not_called()

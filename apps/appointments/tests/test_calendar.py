@@ -9,8 +9,10 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import requests
 from wanps.calendar.models import CalendarConnection
 
+from apps.appointments.models import BusinessCalendar
 from apps.crm.models import Stage
 from apps.crm.tests.test_races import at_the_same_time
 from apps.tenants.models import Membership, Tenant
@@ -224,3 +226,186 @@ def test_deleting_a_business_for_good_leaves_none_of_its_google_keys(tenant, adm
     Tenant.all_objects.filter(pk=tenant.pk).delete()
 
     assert not CalendarConnection.objects.exists()
+
+
+REVOKE_URL = "https://oauth2.googleapis.com/revoke"
+
+
+def withdrawn(status=200):
+    return MagicMock(status_code=status, ok=status < 400)
+
+
+def test_an_admin_disconnects_and_nothing_of_the_calendar_is_left(tenant, admin):
+    connect(admin)
+    member = client_for(add_member(tenant, "reader@acme.test", Membership.Role.AGENT))
+
+    with patch("requests.post", return_value=withdrawn()) as google:
+        response = admin.delete(CALENDAR_URL)
+
+    assert response.status_code == 200
+    assert response.data["data"] == NOT_CONNECTED
+    assert seen_by(member) == NOT_CONNECTED
+    # Google was told to withdraw the permission of the saved key
+    assert google.call_args.args == (REVOKE_URL,)
+    assert google.call_args.kwargs["data"] == {"token": "secret-refresh"}
+    # Deleted for good, not only marked as deleted: neither the link nor the key stay
+    assert not CalendarConnection.objects.exists()
+    assert not BusinessCalendar.all_objects.exists()
+
+
+@pytest.mark.parametrize("account", ["agenda@acme.test", "new@acme.test"])
+def test_after_disconnecting_the_admin_connects_again_with_the_same_account_or_another(
+    admin, account
+):
+    connect(admin)
+    with patch("requests.post", return_value=withdrawn()):
+        assert admin.delete(CALENDAR_URL).status_code == 200
+    assert seen_by(admin) == NOT_CONNECTED
+
+    connect(admin, email=account)
+
+    assert seen_by(admin) == {"connected": True, "email": account}
+    assert CalendarConnection.objects.count() == 1
+
+
+@pytest.mark.parametrize("role", [Membership.Role.AGENT, Membership.Role.SUPERVISOR])
+def test_only_an_admin_can_disconnect_it(tenant, admin, role):
+    connect(admin)
+    other = client_for(add_member(tenant, "other@acme.test", role))
+
+    with patch("requests.post") as google:
+        response = other.delete(CALENDAR_URL)
+
+    assert response.status_code == 403
+    google.assert_not_called()
+    assert seen_by(other) == CONNECTED
+
+
+@pytest.mark.parametrize(
+    "result",
+    [withdrawn(status=503), withdrawn(status=403), requests.Timeout(), ValueError("unexpected")],
+)
+def test_with_google_failing_it_is_disconnected_all_the_same(admin, result):
+    connect(admin)
+    kwargs = {"side_effect": result} if isinstance(result, Exception) else {"return_value": result}
+
+    with patch("requests.post", **kwargs):
+        response = admin.delete(CALENDAR_URL)
+
+    assert response.status_code == 200
+    assert response.data["data"] == NOT_CONNECTED
+    assert not CalendarConnection.objects.exists()
+    assert not BusinessCalendar.all_objects.exists()
+
+
+def test_disconnecting_a_business_without_a_calendar_says_not_connected(admin):
+    with patch("requests.post") as google:
+        response = admin.delete(CALENDAR_URL)
+
+    assert response.status_code == 200
+    assert response.data["data"] == NOT_CONNECTED
+    google.assert_not_called()
+
+
+def google_for(answer=None):
+    """Google for a whole flow: it gives `answer` to a code and accepts every withdrawal."""
+
+    def post(url, **kwargs):
+        return withdrawn() if url == REVOKE_URL else answer or google_answers()
+
+    return patch("requests.post", side_effect=post)
+
+
+def keys_withdrawn(google):
+    return [one.kwargs["data"]["token"] for one in google.call_args_list if one.args == (REVOKE_URL,)]
+
+
+def another_business_admin():
+    rival = Tenant.objects.create(name="Rival Clinic")
+    return client_for(add_member(rival, "admin@rival.test", Membership.Role.ADMIN))
+
+
+def test_an_account_another_business_uses_keeps_its_permission_until_the_last_one_leaves(admin):
+    rival_admin = another_business_admin()
+    connect(admin)
+    # The same account, however Google writes it
+    connect(rival_admin, email="Agenda@acme.test", refresh_token="secret-rival")
+
+    with google_for() as google:
+        assert admin.delete(CALENDAR_URL).status_code == 200
+    assert keys_withdrawn(google) == []
+    assert seen_by(admin) == NOT_CONNECTED
+    assert seen_by(rival_admin)["connected"]
+
+    with google_for() as google:
+        assert rival_admin.delete(CALENDAR_URL).status_code == 200
+    assert keys_withdrawn(google) == ["secret-rival"]
+
+
+def connect_new_account(admin):
+    state = asked_to_google(admin)["state"]
+    with google_for(google_answers(email="new@acme.test", refresh_token="secret-new")) as google:
+        response = admin.post(FINISH_URL, {"state": state, "code": "the-code"}, format="json")
+    assert response.status_code == 200
+    return google
+
+
+def test_changing_the_account_withdraws_the_permission_of_the_previous_one(admin):
+    connect(admin)
+
+    google = connect_new_account(admin)
+
+    assert keys_withdrawn(google) == ["secret-refresh"]
+    assert seen_by(admin) == {"connected": True, "email": "new@acme.test"}
+
+
+def test_connecting_the_same_account_again_withdraws_nothing(admin):
+    connect(admin)
+    state = asked_to_google(admin)["state"]
+
+    with google_for(google_answers(refresh_token="secret-new")) as google:
+        admin.post(FINISH_URL, {"state": state, "code": "the-code"}, format="json")
+
+    assert keys_withdrawn(google) == []
+
+
+def test_changing_an_account_another_business_uses_withdraws_nothing(admin):
+    connect(another_business_admin(), refresh_token="secret-rival")
+    connect(admin)
+
+    google = connect_new_account(admin)
+
+    assert keys_withdrawn(google) == []
+
+
+def test_the_account_changes_even_if_the_previous_permission_cannot_be_withdrawn(admin):
+    connect(admin)
+    state = asked_to_google(admin)["state"]
+    answer = google_answers(email="new@acme.test")
+
+    def post(url, **kwargs):
+        if url == REVOKE_URL:
+            raise requests.Timeout()
+        return answer
+
+    with patch("requests.post", side_effect=post):
+        response = admin.post(FINISH_URL, {"state": state, "code": "the-code"}, format="json")
+
+    assert response.status_code == 200
+    assert seen_by(admin) == {"connected": True, "email": "new@acme.test"}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_disconnecting_while_the_calendar_is_being_connected_withdraws_the_new_permission(admin):
+    connect(admin)
+    state = asked_to_google(admin)["state"]
+
+    with google_for(google_answers(email="new@acme.test", refresh_token="secret-new")) as google:
+        connected, disconnected = at_the_same_time(
+            lambda: admin.post(FINISH_URL, {"state": state, "code": "the-code"}, format="json"),
+            lambda: admin.delete(CALENDAR_URL),
+        )
+
+    assert (connected.status_code, disconnected.status_code) == (200, 200)
+    assert "secret-new" in keys_withdrawn(google)
+    assert seen_by(admin) == NOT_CONNECTED

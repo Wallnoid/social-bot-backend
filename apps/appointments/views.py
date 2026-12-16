@@ -190,13 +190,64 @@ def calendar_of(tenant):
 
 
 class CalendarView(generics.GenericAPIView):
-    """GET /api/v1/crm/appointments/calendar/ → the calendar the business connected."""
+    """
+    GET /api/v1/crm/appointments/calendar/ → the calendar the business connected.
+    DELETE /api/v1/crm/appointments/calendar/ → an admin disconnects it.
+    """
 
     permission_classes = [IsAuthenticated, HasActiveTenant]
+
+    def get_permissions(self):
+        permissions = super().get_permissions()
+        if self.request.method == "DELETE":
+            permissions.append(IsTenantAdmin())
+        return permissions
 
     @extend_schema(operation_id="v1_calendar_retrieve", responses={200: CALENDAR_RESPONSE})
     def get(self, request):
         return calendar_of(request.tenant)
+
+    @extend_schema(operation_id="v1_calendar_disconnect", responses={200: CALENDAR_RESPONSE})
+    def delete(self, request):
+        disconnect_calendar(request.tenant)
+        return calendar_of(request.tenant)
+
+
+def disconnect_calendar(tenant):
+    """Delete the connection of the business for good and withdraw its permission in Google."""
+    with transaction.atomic():
+        calendar = locked_calendar(tenant)
+        if calendar is None:
+            return
+        connection = calendar.connection
+        # The connection, not only the link: the soft delete of the link would keep the key and
+        # the place of the business, and connecting again would fail. The link goes with it
+        connection.delete()
+    # After the lock is released: the business does not wait for Google
+    withdraw_permission(connection, tenant)
+
+
+def locked_calendar(tenant):
+    """
+    The calendar of the business, or None; inside a transaction. Connecting and disconnecting
+    it happen one after another until that transaction ends.
+    """
+    Tenant.objects.select_for_update(no_key=True).get(pk=tenant.pk)
+    return BusinessCalendar.objects.filter(tenant=tenant).select_related("connection").first()
+
+
+def withdraw_permission(connection, tenant):
+    """Withdraw in Google the permission of a connection that is no longer saved."""
+    # Google withdraws what the account gave this system, every key of it: another business
+    # connected to the same account would lose its calendar
+    if CalendarConnection.objects.filter(email__iexact=connection.email).exists():
+        return
+    try:
+        google.revoke(connection)
+    except Exception:
+        # The key is gone from here all the same, and the owner of the account can still take
+        # the permission away in Google
+        logger.exception("Could not withdraw the Google permission of the business %s", tenant.pk)
 
 
 # Separates the signed attempts of this flow from any other signed value
@@ -241,17 +292,23 @@ class GoogleCalendarStartView(generics.GenericAPIView):
         return Response({"success": True, "data": {"authorization_url": url}})
 
 
-@transaction.atomic
 def save_calendar(tenant, grant):
     """Connect the calendar of the permission, in place of the one the business had."""
-    # Two connections of one business happen one after another: it has one calendar
-    Tenant.objects.select_for_update(no_key=True).get(pk=tenant.pk)
-    calendar = BusinessCalendar.objects.filter(tenant=tenant).select_related("connection").first()
-    connection = calendar.connection if calendar else CalendarConnection()
-    connection.email, connection.refresh_token = grant.email, grant.refresh_token
-    connection.save()
-    if calendar is None:
-        BusinessCalendar.objects.create(tenant=tenant, connection=connection)
+    previous = None
+    with transaction.atomic():
+        calendar = locked_calendar(tenant)
+        connection = calendar.connection if calendar else CalendarConnection()
+        if calendar:
+            previous = CalendarConnection(
+                email=connection.email, refresh_token=connection.refresh_token
+            )
+        connection.email, connection.refresh_token = grant.email, grant.refresh_token
+        connection.save()
+        if calendar is None:
+            BusinessCalendar.objects.create(tenant=tenant, connection=connection)
+    # Kept if the account is the same: it is still in use
+    if previous:
+        withdraw_permission(previous, tenant)
 
 
 def refusal(code, message):
